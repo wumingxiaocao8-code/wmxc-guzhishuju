@@ -1,17 +1,13 @@
 """股指竞价判断（IF、IC、IM）：9:29 集合竞价一出结果，判断每组价差的针会怎么开，标签贴在博易云的股指看板上，再写一份网页。
 
-【股指版】从商品版（期货数据 / 开盘tick / 竞价判断.py）复制来，2026-11-18 改成只管股指，跟商品版分开放、互不影响：
+【股指版】2026-11-18 从商品版复制来，2026-12-22 改成只告诉你「重几倍、怎么挂」：
   - 时间：任务计划「股指竞价判断」每天 9:27 启动，9:29 竞价出来就贴，9:31 消失。
-  - 门槛：IF 15 档（3 点）、IC、IM 20 档（4 点），一档 0.2 点（开盘基础.NEEDLE_GATE，他定的）。
-  - 判断规则照商品混合版一字不改（11-15 用两年 L2 在股指上验过：✅▲❌、重几倍、界内有用，腿2秒进 IC IM 有用）。
-  - 不算首笔（他定的）：不出首笔估、首笔区间、远档（SHOW_FIRST = False）。混合版内部仍用「猜首笔」来分 ✅ ▲ ❌，csv 照记，只是不显示。
-  - 不看换月（只有 IM 看得出、样本少）、不判薄大、小针。
-  - 快交割最后两天不判断（他定的）：有腿离到期（每月第三个周五，遇假日顺延）只剩 2 个交易日以内，一律「？」+ 灰框「快交割」。
-  - 盘口框「少 / 正常 / 大」：股指不跟手数比（几手的单子竞价量几乎总够），改成跟这条腿平时的竞价量比：
-    竞价手数 ÷ 开盘前持仓（‰），低于近一年 25% 分位 = 少，高于 75% 分位 = 大（STOCK_LOT）。主力竞价量大 = 开盘晃得大，正负滑都多。
-  - 色块「重 / 打 / 小 / 关」照商品通用规则（他定的），没在股指上单独回放过。
+  - 浮层写什么：挂法规则.py（IC、IM「重2.3 平多挂6」「晚60秒」，IF 只写「重1.2」；没重 = 空白 = 照平时挂；算不了 = 「？」）。
+  - 门槛：IF 30 档（6 点）、IC、IM 40 档（8 点），一档 0.2 点（开盘基础.NEEDLE_GATE）。
+  - ✅▲❌、色块、腿2秒进、量少、竞价量小框都不上浮层、不上网页，csv 里照记，只作研究对照。
+  - 快交割最后两天不判断：有腿离到期（每月第三个周五，遇假日顺延）只剩 2 个交易日以内，一律「？」+ 灰框「快交割」。
 
-以下是商品版原来的说明，规则部分照样适用：
+以下是商品版原来的说明，现在只管 csv 里那几列对照用的符号和标记：
 
 竞价判断：20:59 / 8:59 集合竞价一出结果，判断每组价差的针会怎么开，标签贴在博易云的每个格子上，再写一份网页。
 
@@ -104,6 +100,7 @@ import 开盘基础 as rv  # noqa: E402  门槛、最小变动价位、读 tick�
 import 开盘时段 as pre  # noqa: E402  下一次开盘、这次有没有开盘
 from 看板配置 import board_and_list
 import 看板配置 as fl  # noqa: E402  看板.txt
+import 挂法规则 as hang  # noqa: E402  重几倍、针那边挂几点（浮层写的就是它）
 import 出界 as ob  # noqa: E402  出界（11-15）：竞价价差有没有冲出近 40 节昨收价差范围
 
 import pandas as pd  # noqa: E402
@@ -139,7 +136,7 @@ FIT_Q_BY = {p: (0.05, 0.95) for p in ("fu", "bu", "ao", "br", "sp", "rb", "hc", 
 SEED = rv.REVIEW / "两年回放_{}.csv"  # 两年回放切出来的开盘（只留本机），跟开盘复盘.csv 的实盘行一起用
 # ---- 重仓标记（2026-10-24 晚，sc、nr、lu 两年 L2 回放：分析/2026-10-24/大波动指标/小结.md 第 7 节）----
 HEAVY = 2.0  # 立刻能成交那边偏出门槛 2 倍以上 = 大机会：不判 ❌（两年 5 次被判 ❌ 的全开到了门槛外），记「重仓标记」
-HEAVY_SHOW = ("if", "ic", "im")  # 股指版：11-15 两年 L2 回放里「重几倍」是股指最强的指标  # 浮层只在这几个品种的格子上贴重仓标记（验过的：sc、nr 10-24，fu、bu 10-27，有色和 ao br sp rb hc ru ss 10-31 上期所两年回放，nr-ru 11-05 两年 L2：门槛 8 时重 22 次、每次约是不重的两倍），别的品种只记进 csv 和网页
+HEAVY_SHOW = ("if", "ic", "im")  # 股指版：只影响 csv 的对照列，浮层写什么看 挂法规则.py  # 浮层只在这几个品种的格子上贴重仓标记（验过的：sc、nr 10-24，fu、bu 10-27，有色和 ao br sp rb hc ru ss 10-31 上期所两年回放，nr-ru 11-05 两年 L2：门槛 8 时重 22 次、每次约是不重的两倍），别的品种只记进 csv 和网页
 FEE_SKIP = ("cu",)  # 手续费贵、不重的扣完费几乎白干的品种：判 ✅▲ 但不重时浮层贴灰框「不重」（10-31，cu 一组开平约 3.3 档）
 RELAX = ("ag", "al", "zn", "pb", "br", "rb", "hc", "ao")  # 第 1 步只有「竞价量分 −1、盘口分 0」时不判 ❌，交给第 2 步（10-31 有色和 br rb hc ao 两年回放；cu、sp、ss、ru 不放，见文件开头）
 TAG_STYLE = {"快交割": "灰", "腿2秒进": "快", "量少": "少", "不重": "灰", "小针": "针", "换月": "换", "交割月": "灰", "界内": "灰"}  # 交割月（11-10）：灰框，贴在 ？ 后面  # 浮层按样式上色：「重…」紫底、快 红框、少 黄框、不重 灰框、小针 青框、换月 红框（跟腿2秒进一样）
@@ -193,7 +190,7 @@ CLOSE_BY = timedelta(seconds=20)  # 取 30 秒均价要的 tick 最晚等到竞�
 CLOSE_AVG = 30  # 昨收 = 上一节收盘前 30 秒成交均价（11-08 起，测试/2026-11-08_昨收算法/小结.md；5 秒效果只有约三分之一）；0 = 回到最后一笔
 NTP = ("ntp.aliyun.com", "ntp.tencent.com", "cn.pool.ntp.org")  # 问标准时间（10-23 晚发现这台电脑的时钟慢了 14.7 秒）
 CLOCK_WARN = 3  # 电脑时钟差 3 秒以上，提示里说一声
-CSV_COLS = ["色块字段版本", "重仓倍数", "重仓量少", "开盘", "组合", "腿1", "腿2", "品种", "档", "符号", "首笔下沿", "首笔上沿", "理由", "昨收价差", "腿1竞价", "腿2竞价",
+CSV_COLS = ["色块字段版本", "重仓倍数", "重仓量少", "开盘", "组合", "腿1", "腿2", "品种", "挂法", "重", "挂法类", "针那边", "针那边挂", "另一边挂", "主力昨收", "档", "符号", "首笔下沿", "首笔上沿", "理由", "昨收价差", "腿1竞价", "腿2竞价",
             "针", "针偏几档", "门槛", "冷门腿", "冷门腿竞价手数", "冷门腿竞价占持仓‰", "冷门腿竞价持仓变化", "竞价量分",
             "立刻能卖", "立刻能买", "托住几成", "盘口分", "合计", "保留比例下", "保留比例上", "保留比例依据", "腿1盘口宽档",
             "腿1竞价手数", "腿1卖一量", "腿1买一量", "腿2竞价手数", "腿2卖一量", "腿2买一量", "一档", "文字", "快照时间", "算好时间", "来源",
@@ -587,7 +584,9 @@ def evaluate(o: datetime, pairs: list, snaps: dict, closes: dict, ticks: dict, p
         fit = range_fit(past, o, key) if key in FIT else None
         rg = fit_range(j, t, fit) if SHOW_FIRST else None
         row = {"开盘": f"{o:%Y-%m-%d %H:%M}", "组合": f"{c1}-{c2}", "腿1": c1, "腿2": c2,
-               "品种": key, **j, "符号": SYMBOL[j["档"]], "一档": t, "来源": source}
+               "品种": key, **j, "符号": SYMBOL[j["档"]], "一档": t, "来源": source, "主力昨收": closes.get(s2)}
+        row |= ({"挂法类": "？", "挂法": "快交割" if dlv else "没行情"} if bad else
+                hang.plan(key, j.get("昨收价差"), j.get("针"), j.get("立刻能卖"), j.get("立刻能买"), closes.get(s2), j.get("腿2竞价"), t))
         if rg:
             row["区间依据"] = fit_note(fit)
         elif not dlv and SHOW_FIRST:  # 老办法：盘口两头各 1 档 + 保留比例（交割月的格子不出区间）
@@ -893,7 +892,7 @@ def result_json(rows: list, state: dict, note: str, page: Path) -> dict:
     from 色块规则 import RULE_VERSION
     from 运行配置 import PROFILE
     return state | {"状态": "结果", "红": False, "提示": note, "网页": str(page), "规则版本": RULE_VERSION, "运行版本": PROFILE,
-                    "组合": {r["组合"]: {"档": r["档"], "符号": r["符号"], "文字": r["文字"], "盘口": book_of(r), "标记": tags_of(r), "腿2倍": leg2_times(r), "色块输入": sizing_facts(r).to_dict()}
+                    "组合": {r["组合"]: {"档": r["档"], "符号": r["符号"], "文字": r["文字"], "盘口": book_of(r), "标记": tags_of(r), "腿2倍": leg2_times(r), "色块输入": sizing_facts(r).to_dict(), "挂法": hang.label(r)}
                            for r in rows}}
 
 
@@ -1076,51 +1075,35 @@ def history_table() -> str:
     return rv.table(["来源", "判成", "根数", "实际真", "半真", "假", "反向", "首笔在区间里", "样本"], rows)
 
 
+def hang_counts(rows: list) -> str:
+    n = {k: sum(r.get("挂法类") == k for r in rows) for k in ("重", "晚", "空", "？")}
+    return "、".join(f"{w} {n[k]} 格" for k, w in (("重", "有重"), ("晚", "晚60秒"), ("空", "没重"), ("？", "不判断")) if n[k])
+
+
 def build_page(rows: list, o: datetime, info: dict) -> str:
-    """股指版网页：每组一行（符号、昨收价差、针、几倍门槛、标记、盘口框、理由），下面写怎么判断的。"""
-    css = (".k{font-weight:700;font-size:16px}.k真{color:#2eaa50}.k半真{color:#f5a623}.k假{color:#eb4646}"
-           ".k没针,.k不判断{color:var(--muted)}.why{display:block;white-space:normal;text-align:left;min-width:300px;max-width:560px}")
-    gates = "、".join(f"{p.upper()} {g} 档" for p, g in rv.NEEDLE_GATE.items())
-    body = [f"<style>{css}</style><h1>股指竞价判断 {o:%Y-%m-%d %H:%M}{'（回放）' if info['回放'] else ''}</h1>",
-            f"<p class='meta'>{rv.esc(info['说明'])}。{counts(rows)}</p>",
-            "<p class='note'>✅ 大概率整根开到针附近（真）；▲ 大概率开不到整根、但离昨收有段距离（半真）；❌ 大概率假；○ 没针；？ 不判断。"
-            f"门槛 {gates}（一档 0.2 点）。有腿离到期只剩 {STOCK_LAST_DAYS} 个交易日以内的格子一律 ？、浮层贴灰框「快交割」。"
-            "不算首笔。只是线索，不是买卖建议。</p>"]
-    order = {k: i for i, k in enumerate(("真", "半真", "假", "不判断", "没针"))}
+    """股指版网页：每组一行（怎么挂、重几倍、昨收价差、针、主力涨跌），下面写怎么算的。"""
+    gates = "、".join(f"{p.upper()} {g} 档 = {g * 0.2:g} 点" for p, g in rv.NEEDLE_GATE.items())
+    body = [f"<h1>股指竞价判断 {o:%Y-%m-%d %H:%M}{'（回放）' if info['回放'] else ''}</h1>",
+            f"<p class='meta'>{rv.esc(info['说明'])}。{hang_counts(rows)}</p>"]
+    order = {"重": 0, "晚": 1, "空": 2, "？": 3}
     tab = []
-    for r in sorted(rows, key=lambda r: order[r["档"]]):
+    for r in sorted(rows, key=lambda r: (order.get(r.get("挂法类"), 9), -(r.get("重") or 0))):
         t = r["一档"]
-        tags = " ".join(w for w, _ in tags_of(r))
-        try:
-            from 色块规则 import decide
-            from 运行配置 import POLICY
-            v = decide(sizing_facts(r), POLICY)
-        except Exception:  # noqa: BLE001  网页上少一列色块不要紧
-            v = None
-        lots = " / ".join(f"{r.get(n) or ''} {r.get(n + '量档') or '—'}（{rv.fmt(r.get(n + '竞价占持仓‰'), 2)}‰）" for n in ("腿1", "腿2"))
-        tab.append([rv.Raw(f"<span class='k k{r['档']}'>{r['符号']}</span>"), r["组合"], v[0] if v else "",
-                    price(r.get("昨收价差"), t), price(r.get("针"), t),
-                    f"{rv.fmt(r.get('针偏几档'), 1, plus=True)}（门槛 {r['门槛']}）" if r.get("门槛") else rv.fmt(r.get("针偏几档"), 1, plus=True),
-                    rv.fmt(r.get("立刻能成交几倍门槛"), 1), rv.fmt(r.get("合计"), 0, plus=True),
-                    f"{rv.fmt(r['腿1跳空档'], 1, plus=True)} / {rv.fmt(r['腿2跳空档'], 1, plus=True)}" if r.get("腿1跳空档") is not None else "",
-                    tags, lots, rv.Raw(f"<span class='why'>{rv.esc(r.get('理由', ''))}</span>")])
-    body.append(rv.table(["", "组合", "色块", "昨收价差", "针", "针偏几档", "立刻能成交几倍门槛", "合计", "跳空档 腿1 / 主力",
-                          "标记", "竞价量 腿1 / 腿2（占持仓）", "理由"], tab))
-    lot = "；".join(f"{p.upper()} 主力 < {v['主力'][0]}‰ 少、≥ {v['主力'][1]}‰ 大，腿1 < {v['腿1'][0]}‰ 少、≥ {v['腿1'][1]}‰ 大"
-                   for p, v in STOCK_LOT.items())
-    body.append("<h2>怎么判断的</h2><p class='note'>规则跟商品混合版一样（2026-11-15 用两年 L2 在股指上验过）。"
-                "先挑 ❌：竞价量分 + 盘口分，合计 ≤ −1 就是 ❌。"
-                f"竞价量分：冷门腿竞价手数 ÷ 开盘前持仓，≥ {RATIO_HI}‰ 得 +1，< {RATIO_LO}‰ 得 −1；竞价里平仓为主也算 −1。"
-                "盘口分：竞价后立刻能成交的价差离昨收价差是针的几成："
-                f"≥ {HOLD_HI * 100:.0f}% 得 +1，{HOLD_LO * 100:.0f}%–{HOLD_HI * 100:.0f}% 得 0，< {HOLD_LO * 100:.0f}% 得 −1。"
-                f"立刻能成交那边偏出门槛 {HEAVY:g} 倍以上不判 ❌。剩下的按内部猜的首笔（不显示）分 ✅ ▲ ❌，"
-                f"差门槛三分之一（{'，'.join(f'{chr(12289).join(ps).upper()} {k} 档' for k, ps in grouped(SLACK).items())}）以内不判 ❌。</p>"
-                f"<p class='note'>标记：「重X.X」= 立刻能成交那边偏出门槛 X 倍（≥ {HEAVY:g} 倍才贴，3 倍以上更强）；"
-                "「腿2秒进」= 主力竞价跳空比腿1 小，腿2 晚进容易吃亏，后面的数字 = 主力自己跳了几倍门槛（≥ 2 倍写成 ❌）；"
-                f"「量少」= 冷门腿竞价不到持仓 {RATIO_LO}‰；「界内」= 竞价价差没冲出近 40 节昨收价差范围，色块降一级。"
-                "色块「重 / 打 / 小 / 关」照商品通用规则，没在股指上单独回放过。</p>"
-                f"<p class='note'>盘口框「少 / 正常 / 大」：这条腿竞价手数 ÷ 开盘前持仓，跟它平时比（两年 L2 里 2025-09 以后的 25%、75% 分位）：{lot}。"
-                "主力竞价量大 = 开盘多半晃得大，正滑、负滑都多。</p>")
+        c2, a2 = num(r.get("主力昨收")), num(r.get("腿2竞价"))
+        off = lambda x: "" if num(r.get(x)) is None or num(r.get("昨收价差")) is None else f"{r[x] - r['昨收价差']:+.1f}"  # noqa: E731
+        two = r.get("挂法类") in ("重", "空", "晚")
+        tab.append([r["组合"], f"重{r['重']:.1f}" if r.get("重") else "", r.get("挂法", ""),
+                    f"{r['针那边'] or '两边'} {r['针那边挂']:g} / 另一边 {r['另一边挂']:g}" if two else "",
+                    price(r.get("昨收价差"), t), off("针"), off("立刻能卖"), off("立刻能买"),
+                    f"{(a2 / c2 - 1) * 100:+.2f}%" if c2 and a2 else "", r.get("理由", "") if r.get("挂法类") == "？" else ""])
+    body.append(rv.table(["组合", "重几倍", "浮层写的", "挂几点", "昨收价差", "针离昨收", "立刻能卖离昨收", "立刻能买离昨收", "主力涨跌", "不判断的原因"], tab))
+    body.append("<h2>怎么算的</h2>"
+                "<p class='note'>两边同时挂在昨收价差外面。重几倍 = 竞价后立刻能成交的那边，顺着针离昨收价差几点 ÷ 门槛"
+                f"（{gates}）。针往上，针那边是平多，看立刻能卖；针往下，针那边是平空，看立刻能买。</p>"
+                "<p class='note'>IC、IM：没重两边都挂 2；重 1~2 倍针那边挂 3，2~3 倍挂 6，3 倍以上挂 8，另一边都是 2。IF 两边都挂 1.5，不按重挪。"
+                "只有 IC 会写「晚60秒」：针和大盘同向、主力跳 1% 以上、重不到 2 倍，先别挂，等 60 秒再两边挂 2。</p>"
+                f"<p class='note'>？ = 不判断（离到期只剩 {STOCK_LAST_DAYS} 个交易日以内，或者数没收全），不是没重。"
+                "规则来自两年历史回放，按一手一手算的，还没有实盘验证。</p>")
     return rv.page(f"股指竞价判断 {o:%m-%d %H:%M}", "".join(body))
 
 
@@ -1218,8 +1201,8 @@ def replay(name: str, overlay: bool, hold: float) -> None:
     write_outputs(rows, o, out, page, {"回放": True, "外盘": overseas(folder),
                                        "说明": f"回放：用 数据/{name}/ 里存的 tick 算的，{datetime.now():%Y-%m-%d %H:%M} 算"})
     for r in rows:
-        print(f"{r['符号']} {r['文字']}　｜ {r.get('理由', '')}")
-    print(f"{counts(rows)}；写好 {page}")
+        print(f"{r['组合']}  {'重%.1f ' % r['重'] if r.get('重') else ''}{r['挂法']}　｜ {r.get('理由', '')}")
+    print(f"{hang_counts(rows)}；写好 {page}")
     jf = out / JSON_NAME  # 不贴标签也写（竞价浮层.py --mock 用它画示意图）
     until = datetime.now() + timedelta(seconds=hold)
     state = {"开盘": f"{o:%Y-%m-%d %H:%M}", "显示到": f"{until:%Y-%m-%d %H:%M:%S}"}
@@ -1404,7 +1387,7 @@ def live(o: datetime, pairs: list, jf: Path, state: dict, page: Path, skew: floa
         log["算好"] = clock()
         for r in rows:
             r["算好时间"] = f"{log['算好']:%H:%M:%S.%f}"[:-3]
-        put(jf, result_json(rows, state, f"竞价判断 {log['算好']:%H:%M:%S}（{o + timedelta(seconds=SHOW):%H:%M} 消失）"
+        put(jf, result_json(rows, state, f"竞价判断 {log['算好']:%H:%M:%S}（空白 = 没重，{o + timedelta(seconds=SHOW):%H:%M} 消失）"
                             + (f"；{note}" if note else ""), page))
         log["交给浮层"] = clock()
         other = sorted({v for v in src.values()} - {f"{CLOSE_AVG}秒均价" if CLOSE_AVG else "收盘快照"})
@@ -1472,14 +1455,14 @@ def run_live(force: bool, overlay: bool) -> None:
             write_outputs(rows, o, folder, page, {"回放": False, "外盘": overseas(folder),
                                                   "说明": f"实盘：竞价快照 {a:%H:%M:%S.%f}"[:-3] + f" 到，{log['算好']:%H:%M:%S} 算好"
                                                           + (f"；{log['昨收']}" if "昨收" in log else "")})
-            print(f"{counts(rows)}；快照 {a:%H:%M:%S.%f}"[:-3] + f"–{b:%H:%M:%S.%f}"[:-3]
+            print(f"{hang_counts(rows)}；快照 {a:%H:%M:%S.%f}"[:-3] + f"–{b:%H:%M:%S.%f}"[:-3]
                   + f" 到，{log['算好']:%H:%M:%S.%f}"[:-3] + f" 算好，{shown:%H:%M:%S.%f}"[:-3] + " 交给浮层，"
                   + f"{log['断开']:%H:%M:%S} 断开天勤（用了 {log['断开用时']:.1f} 秒）；网页 {page}"
                   + (f"；断开时出错（不影响结果）：{log['断开出错']}" if "断开出错" in log else "")
                   + (f"；快照到达 − 快照上的时间 = {log['晚到']:+.2f} 秒" if "晚到" in log else "")
                   + (f"；{log['昨收']}" if "昨收" in log else ""))
             for r in rows:
-                print(f"  {r['符号']} {r['文字']}")
+                print(f"  {r['组合']}  {'重%.1f ' % r['重'] if r.get('重') else ''}{r['挂法']}")
     except Exception as e:
         import traceback
         print(f"竞价判断出错：{type(e).__name__} {e}\n{traceback.format_exc()}")

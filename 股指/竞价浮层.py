@@ -1,7 +1,8 @@
-"""股指竞价浮层：把 竞价判断.py 算出来的 ✅ ▲ ❌ 贴在博易云股指看板的每个格子上。
+"""股指竞价浮层：把 竞价判断.py 算出来的「重几倍、怎么挂」贴在博易云股指看板的格子上。
 
 【股指版】从商品版复制来（2026-11-18）：9:27 由竞价判断带起来，9:29 贴，9:31 自己关；格子写在本文件夹的 看板.txt；
-不写首笔；盘口框的「少 / 正常 / 大」由竞价判断直接给（跟这条腿平时的竞价量比，不跟手数比）。
+2026-12-22 起只写挂法（挂法规则.py，画法见 hang_badge）：「重2.3 平多挂6」「重1.2」（IF）「晚60秒」「？ 快交割」；没重的格子空白。
+✅ ▲ ❌、色块、标记、竞价量小框都不贴了，只有打开以前的 json（没有「挂法」那一项）时才照老样子画。
 下面是商品版原来的说明，用法一样，时间按股指的 9:27 / 9:29 / 9:31 看。
 
 不用手动跑：竞价判断.py 启动时（20:57、8:57）把它带起来，开盘后 1 分钟（21:01、9:01）自己关掉。
@@ -90,11 +91,9 @@ HEAD_W, HEAD_H = 0.27, 15  # 比对用的标题条：格子宽度的前 27%、�
 MISMATCH = 0.06  # 标题条跟存的样子有超过 6% 的像素对不上，就算这格换了
 GAP = 8  # 标签左边离公式那行字至少空 8 像素；放不下全名就去掉组合名，不盖住公式后面的价差数
 QUIET = (3, 5)  # 开盘前 3 秒到开盘后 5 秒不截屏比对格子（标签照样显示），不跟开盘那一下抢电脑
-SAMPLES = [("真", ""), ("半真", ""), ("假", ""), ("没针", ""), ("不判断", "竞价没成交")]  # 股指版：不写首笔
-TAG_SAMPLES = {"ic": ("", (("重3.1", "重"), ("腿2秒进！", "快"))), "im": ("", (("重2.3", "重"), ("量少", "少"))), "if": ("", (("界内", "灰"),)),  # 股指版
-               "sc":("首笔 -3.86  首笔估 -5.93\n首笔区间 (-6.5 ~ -3.1)", (("重3.1", "重"), ("腿2秒进！", "快"))),  # 11-07 演示「腿2！」；--test 时 sc、nr 跨月格子贴带重仓标记的 ▲
-               "nr": ("首笔 -40 ~ -15", (("重2.3", "重"), ("量少", "少"))),
-               "br": ("首笔 -95.0  首笔估 -72.5\n首笔区间 (-110 ~ -60)",(("重2.6", "重"), ("换月", "换")))}
+SAMPLES = [{"类": "重", "重": "重2.3", "字": "平多挂6"}, {"类": "重", "重": "重1.4", "字": "平空挂3"}, {"类": "重", "重": "重13.5", "字": "平空挂8"},
+           {"类": "晚", "重": "", "字": "晚60秒"}, {"类": "？", "重": "", "字": "快交割"}]  # --test 的样例
+SAMPLES_IF = [{"类": "重", "重": "重1.2", "字": ""}, {"类": "？", "重": "", "字": "快交割"}]
 
 # 用自己的一份 user32，设参数类型不影响同一进程里别的代码
 user32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -419,6 +418,23 @@ def badge(d, kind: str, text: str, right: float, top: float, size: float, tags=(
         d.text((x, top + h * 1.5), second, font=f, fill=SECOND, anchor="lm")
 
 
+def hang_badge(d, h: dict, left: float, top: float, size: float) -> None:
+    """股指版的标签（2026-12-22），左上角对着 (left, top)。h = 挂法规则.label：{类, 重, 字}。
+    重 = 紫块「重2.3」+ 白字「平多挂6」（IF 只有紫块）；晚 = 红块「晚60秒」；？ = 灰字「？ 快交割」；空（没重）不画。"""
+    kind = h.get("类")
+    if kind == "空":
+        return
+    tags = {"重": ((h.get("重", ""), "重"),), "晚": ((h.get("字", ""), "V重"),)}.get(kind, ())
+    text = h.get("字", "") if kind == "重" else "" if kind == "晚" else f"？ {h.get('字', '')}".rstrip()
+    f, pad, hh = font(size), size * .45, size * 1.5
+    w = pad + sum(tag_width(d, t, size) for t, _ in tags) - (size * .3 if tags and not text else 0) + (d.textlength(text, font=f) + size * .15 if text else 0) + pad * .8
+    line = {"重": TAG_COLORS["重"], "晚": TAG_COLORS["V重"]}.get(kind, MUTED)
+    d.rounded_rectangle([left, top, left + w, top + hh], radius=size * .3, fill=BG, outline=line, width=max(1, round(size / 14)))
+    x = draw_tags(d, tags, left + pad, top + hh / 2, hh, size)
+    if text:
+        d.text((x + (size * .1 if tags else 0), top + hh / 2), text, font=f, fill=FG if kind == "重" else MUTED, anchor="lm")
+
+
 def lot_level(contract: str, v, lots: dict | None) -> str:
     """这条腿竞价成交 v 手，跟他这个品种的手数比：少 / 正常 / 大；没收到写 —。"""
     if v is None:
@@ -510,6 +526,9 @@ def draw(img, rect, board: dict, items: dict, note: dict | None, show: set | Non
             d.rectangle([x0, y0, x1 - 1, y1 - 1], outline=(0, 200, 255))
         if key in items and (show is None or (i, j) in show):
             kind, text, book, *more = items[key]
+            if len(more) > 3 and more[3]:  # 2026-12-22 起：只写挂法，贴在公式那一行下面
+                hang_badge(d, dict(more[3]), x0 + o.get("公式左", DEFAULTS["公式左"] * o["倍数"]), y0 + o["标签上"] + (ROW_H + 3) * o["倍数"], size)
+                continue
             tags = more[0] if more else ()
             leg2_x = more[1] if len(more) > 1 else None
             right, top = x1 - o["标签右"], y0 + o["标签上"]
@@ -563,22 +582,18 @@ def product(s: str) -> str:
 
 
 def sample_items(board: dict) -> dict:
-    """--test、--mock 的样例：各种符号轮着来，字的写法跟真的一样（组合名 + 首笔区间，右边盘口框的竞价手数是编的）；
-    sc、nr 跨月的格子贴带重仓标记的 ▲（实盘只有大机会时才有）。"""
+    """--test、--mock 的样例：每格都贴一个，几种写法轮着来（实盘没重的格子是空白的）。"""
     out = {}
     for n, x in enumerate(x for row in board["格子"] for x in row if pair_key(x)):
-        s1, s2 = x.split(",")
-        (kind, text), tags = SAMPLES[n % len(SAMPLES)], ()
-        if product(s1) == product(s2) and product(s1) in TAG_SAMPLES:
-            kind, (text, tags) = "半真", TAG_SAMPLES[product(s1)]
-        book = tuple((leg.split(".")[-1], ("少", "正常", "大")[(n + k) % 3]) for k, leg in enumerate((s1, s2)))  # 编的，少 / 正常 / 大轮着出
-        out[pair_key(x)] = (kind, f"{label_name(s1, s2)}  {text}", book, tags)
+        s1, _ = x.split(",")
+        show = SAMPLES_IF if product(s1) == "if" else SAMPLES
+        out[pair_key(x)] = ("没针", "", (), (), None, None, show[n % len(show)])
     return out
 
 
 def items_of(data: dict) -> tuple[dict, dict | None]:
     """竞价判断.json → (要贴的标签 {组合: (档, 文字, 盘口, 重仓标记, 腿2倍数)}, 小提示)。"""
-    items = ({k: (v["档"], v["文字"], tuple(tuple(x) for x in v.get("盘口") or ()), tuple(tuple(x) for x in v.get("标记") or ()), v.get("腿2倍"), v.get("色块输入"))
+    items = ({k: (v["档"], v["文字"], tuple(tuple(x) for x in v.get("盘口") or ()), tuple(tuple(x) for x in v.get("标记") or ()), v.get("腿2倍"), v.get("色块输入"), v.get("挂法"))
               for k, v in (data.get("组合") or {}).items()} if data.get("状态") == "结果" else {})
     return items, {"文字": data.get("提示", ""), "红": bool(data.get("红"))}
 

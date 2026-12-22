@@ -22,7 +22,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-ON = True  # False = 关掉出界（不贴「界内」、色块照旧）
+ON = False  # 2026-12-22 股指版关掉：浮层不再写「界内」，也省掉开盘前那次取数；True = 打开
 WINDOW, MIN_N = 40, 10  # 前 40 次开盘的昨收价差，至少 10 个旧值
 SKIP = ("sc",)
 KLINE_N = 4000  # 每腿取多少根 5 分钟线（sc、ag 夜盘长，一天约 114 根，4000 根够 60 多次开盘）
